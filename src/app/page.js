@@ -9,18 +9,24 @@ const API_URL =
 const GARMENT_ID = "6b1d6e24b918aa88e977728b";
 const GARMENT_NAME = "Color-block zip-neck polo sweater";
 
+const ASPECT_MODES = [
+  { label: "Auto", value: "auto" },
+  { label: "9:16", value: "9 / 16" },
+  { label: "3:4", value: "3 / 4" },
+  { label: "1:1", value: "1 / 1" },
+  { label: "4:3", value: "4 / 3" },
+  { label: "16:9", value: "16 / 9" },
+];
+
 export default function Home() {
-  // Image upload references
   const personInput = useRef(null);
   const garmentInput = useRef(null);
 
-  // Live camera references
   const videoRef = useRef(null);
   const stageRef = useRef(null);
   const cameraRef = useRef(null);
   const liveSessionRef = useRef(null);
 
-  // Image upload state
   const [person, setPerson] = useState(null);
   const [garment, setGarment] = useState(null);
 
@@ -31,34 +37,61 @@ export default function Home() {
   const [message, setMessage] = useState("");
   const [details, setDetails] = useState(null);
 
-  // Live try-on state
+  const [aspectMode, setAspectMode] = useState("9 / 16");
+  const [sourceAspect, setSourceAspect] = useState("9 / 16");
+
   const [cameraReady, setCameraReady] = useState(false);
   const [starting, setStarting] = useState(false);
   const [isLive, setIsLive] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(null);
+
   const [liveMessage, setLiveMessage] = useState(
     "Your live fitting room is ready."
   );
 
-  // Clean up the camera and live session when leaving the page.
+  const isAuto = aspectMode === "auto";
+  const activeAspect = isAuto ? sourceAspect : aspectMode;
+
+  const stageMaxWidth =
+    activeAspect === "9 / 16"
+      ? "420px"
+      : activeAspect === "3 / 4"
+      ? "560px"
+      : activeAspect === "1 / 1"
+      ? "640px"
+      : "100%";
+
+  // Camera and session cleanup.
   useEffect(() => {
     return () => {
-      const live = liveSessionRef.current;
-
-      if (live) {
-        live.end().catch(console.error);
+      if (liveSessionRef.current) {
+        liveSessionRef.current.end().catch(() => {});
       }
 
-      const camera = cameraRef.current;
-
-      if (camera) {
-        camera.getTracks().forEach((track) => track.stop());
+      if (cameraRef.current) {
+        cameraRef.current.getTracks().forEach((track) => track.stop());
       }
     };
   }, []);
 
   // --------------------------------
-  // IMAGE UPLOAD FUNCTIONS
+  // VIDEO ASPECT RATIO
+  // --------------------------------
+
+  function updateVideoAspect() {
+    const video = videoRef.current;
+
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      return;
+    }
+
+    setSourceAspect(
+      `${video.videoWidth} / ${video.videoHeight}`
+    );
+  }
+
+  // --------------------------------
+  // IMAGE UPLOAD
   // --------------------------------
 
   function handleFile(file, setFile, setPreview) {
@@ -80,12 +113,10 @@ export default function Home() {
 
     const reader = new FileReader();
 
-    reader.onload = () => {
-      setPreview(reader.result);
-    };
+    reader.onload = () => setPreview(reader.result);
 
     reader.onerror = () => {
-      setMessage("Could not read this image. Try another file.");
+      setMessage("Could not read this image.");
     };
 
     reader.readAsDataURL(file);
@@ -123,7 +154,7 @@ export default function Home() {
         throw new Error(
           typeof data.detail === "string"
             ? data.detail
-            : JSON.stringify(data.detail || "Image validation failed.")
+            : JSON.stringify(data.detail || "Validation failed.")
         );
       }
 
@@ -150,14 +181,12 @@ export default function Home() {
   }
 
   // --------------------------------
-  // CAMERA FUNCTIONS
+  // CAMERA
   // --------------------------------
 
   function stopLocalCamera() {
-    const camera = cameraRef.current;
-
-    if (camera) {
-      camera.getTracks().forEach((track) => track.stop());
+    if (cameraRef.current) {
+      cameraRef.current.getTracks().forEach((track) => track.stop());
       cameraRef.current = null;
     }
 
@@ -169,33 +198,18 @@ export default function Home() {
   }
 
   function getLiveErrorMessage(error) {
-    const code = error?.code;
+    const messages = {
+      camera_denied: "Camera permission denied. Allow camera access.",
+      camera_unavailable: "No usable camera was found.",
+      garment_required: "The prepared garment could not be found.",
+      busy: "The live service is busy. Try again later.",
+      connect_failed: "Could not connect to the AI video stream.",
+      heartbeat_failed: "The live connection was interrupted.",
+    };
 
-    if (code === "camera_denied") {
-      return "Camera permission denied. Allow camera access in your browser.";
-    }
-
-    if (code === "camera_unavailable") {
-      return "Camera unavailable. Check your webcam and browser permissions.";
-    }
-
-    if (code === "garment_required") {
-      return "The selected garment could not be found.";
-    }
-
-    if (code === "busy") {
-      return "The live service is busy. Please try again later.";
-    }
-
-    if (code === "connect_failed") {
-      return "Could not connect to the AI video stream.";
-    }
-
-    if (code === "heartbeat_failed") {
-      return "The live connection was interrupted.";
-    }
-
-    return error?.message || "Something went wrong with live try-on.";
+    return messages[error?.code] ||
+      error?.message ||
+      "Something went wrong.";
   }
 
   // --------------------------------
@@ -220,16 +234,11 @@ export default function Home() {
       }
 
       setCameraReady(true);
-
-      setLiveMessage(
-        "Camera preview active. No paid session has started."
-      );
+      setLiveMessage("Camera preview active. No paid session started.");
 
     } catch (error) {
       console.error("Camera error:", error);
-
       stopLocalCamera();
-
       setLiveMessage(getLiveErrorMessage(error));
     }
   }
@@ -239,13 +248,11 @@ export default function Home() {
 
     stopLocalCamera();
 
-    setLiveMessage(
-      "Camera preview stopped. No paid session was started."
-    );
+    setLiveMessage("Camera preview stopped.");
   }
 
   // --------------------------------
-  // START REAL-TIME AI TRY-ON
+  // START LIVE AI TRY-ON
   // --------------------------------
 
   async function startLiveTryOn() {
@@ -253,7 +260,7 @@ export default function Home() {
 
     setStarting(true);
     setSecondsLeft(null);
-    setLiveMessage("Preparing your live fitting room...");
+    setLiveMessage("Preparing your fitting room...");
 
     try {
       const {
@@ -262,21 +269,19 @@ export default function Home() {
         attachStream,
       } = await import("tryiton-live");
 
-      // STEP 1: Open the camera BEFORE starting a paid session.
-
+      // Open camera before starting the paid session.
       let camera = cameraRef.current;
 
-      const cameraIsActive =
+      const cameraActive =
         camera &&
         camera.getTracks().some(
           (track) => track.readyState === "live"
         );
 
-      if (!cameraIsActive) {
-        setLiveMessage("Opening your camera...");
+      if (!cameraActive) {
+        setLiveMessage("Opening camera...");
 
         camera = await openCamera();
-
         cameraRef.current = camera;
       }
 
@@ -287,9 +292,7 @@ export default function Home() {
 
       setCameraReady(true);
 
-      // STEP 2: Start the session through our backend.
-      // The secret API key never reaches the browser.
-
+      // Request the paid session from our backend.
       setLiveMessage("Camera ready. Starting AI session...");
 
       const response = await fetch(
@@ -320,11 +323,9 @@ export default function Home() {
         );
       }
 
-      // STEP 3: Connect the real-time AI video stream.
-      // Pass the complete session response unchanged.
+      setLiveMessage("Connecting to AI video...");
 
-      setLiveMessage("Connecting to the AI video stream...");
-
+      // Send the complete session response to the SDK.
       const live = await connectLiveTryOn(startData, {
         camera,
 
@@ -334,7 +335,7 @@ export default function Home() {
           }
 
           setIsLive(true);
-          setLiveMessage("Your AI virtual try-on is LIVE!");
+          setLiveMessage("AI virtual try-on is LIVE!");
         },
 
         disclosure: {
@@ -348,9 +349,7 @@ export default function Home() {
         },
 
         onFailover: () => {
-          setLiveMessage(
-            "Switching to the backup AI video stream..."
-          );
+          setLiveMessage("Switching to backup AI stream...");
         },
 
         onEnd: ({ reason, session }) => {
@@ -366,19 +365,18 @@ export default function Home() {
 
           setLiveMessage(
             `Session ended: ${reason || "finished"}.` +
-              (charged != null
-                ? ` Credits charged: ${charged}.`
-                : "")
+            (charged != null
+              ? ` Credits charged: ${charged}.`
+              : "")
           );
         },
-
       });
 
       liveSessionRef.current = live;
 
       setIsLive(true);
       setStarting(false);
-      setLiveMessage("Your AI virtual try-on is LIVE!");
+      setLiveMessage("AI virtual try-on is LIVE!");
 
     } catch (error) {
       console.error("Live try-on error:", error);
@@ -402,7 +400,7 @@ export default function Home() {
   async function stopLiveTryOn() {
     const live = liveSessionRef.current;
 
-    setLiveMessage("Ending live AI session...");
+    setLiveMessage("Ending AI session...");
 
     try {
       if (live) {
@@ -410,7 +408,7 @@ export default function Home() {
       }
 
     } catch (error) {
-      console.error("Could not end live session:", error);
+      console.error("Session stop error:", error);
 
     } finally {
       liveSessionRef.current = null;
@@ -433,8 +431,6 @@ export default function Home() {
     <main className="min-h-screen bg-neutral-950 text-white p-6 md:p-12">
 
       <div className="max-w-5xl mx-auto">
-
-        {/* HEADER */}
 
         <p className="text-sm tracking-widest text-purple-400">
           VIRTUAL TRY-ON LAB
@@ -466,7 +462,7 @@ export default function Home() {
               </h2>
 
               <p className="text-sm text-neutral-400 mt-2">
-                See yourself wearing your selected garment in real time.
+                Choose your camera display format.
               </p>
             </div>
 
@@ -488,11 +484,51 @@ export default function Home() {
 
           </div>
 
-          {/* CAMERA / AI VIDEO */}
+          {/* ASPECT RATIO SELECTOR */}
+
+          <div className="mb-5">
+
+            <p className="text-xs uppercase tracking-widest text-neutral-500 mb-3">
+              Video format
+            </p>
+
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+
+              {ASPECT_MODES.map((mode) => (
+                <button
+                  key={mode.value}
+                  type="button"
+                  onClick={() => setAspectMode(mode.value)}
+                  className={`rounded-xl p-3 text-sm font-semibold border transition ${
+                    aspectMode === mode.value
+                      ? "bg-purple-600 border-purple-400 text-white"
+                      : "bg-neutral-950 border-neutral-700 text-neutral-400 hover:border-purple-400"
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
+
+            </div>
+
+            <p className="text-xs text-neutral-500 mt-3">
+              {isAuto
+                ? "Auto follows the camera or AI stream's actual dimensions."
+                : `Display frame set to ${aspectMode.replace(" / ", ":")}.`}
+            </p>
+
+          </div>
+
+          {/* VIDEO STAGE */}
 
           <div
             ref={stageRef}
-            className="relative overflow-hidden rounded-2xl bg-black border border-neutral-800 aspect-video"
+            className="relative overflow-hidden rounded-2xl bg-black border border-neutral-800 mx-auto transition-all duration-300"
+            style={{
+              width: "100%",
+              maxWidth: stageMaxWidth,
+              aspectRatio: activeAspect,
+            }}
           >
 
             <video
@@ -500,15 +536,18 @@ export default function Home() {
               autoPlay
               playsInline
               muted
-              className="w-full h-full object-cover"
+              onLoadedMetadata={updateVideoAspect}
+              className="absolute inset-0 w-full h-full"
+              style={{
+                objectFit: "contain",
+                backgroundColor: "#000000",
+              }}
             />
 
             {!cameraReady && !isLive && (
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-6 pointer-events-none">
 
-                <div className="text-5xl mb-4">
-                  📷
-                </div>
+                <div className="text-5xl mb-4">📷</div>
 
                 <p className="text-lg font-semibold">
                   Your fitting room is waiting
@@ -523,7 +562,7 @@ export default function Home() {
 
           </div>
 
-          {/* SELECTED GARMENT */}
+          {/* GARMENT DETAILS */}
 
           <div className="mt-5 rounded-xl border border-neutral-800 bg-neutral-950 p-4">
 
@@ -586,7 +625,7 @@ export default function Home() {
 
           </div>
 
-          {/* LIVE STATUS */}
+          {/* STATUS */}
 
           <div className="mt-5 rounded-xl bg-neutral-950 border border-neutral-800 p-4">
 
@@ -602,18 +641,14 @@ export default function Home() {
 
           </div>
 
-          {/* PRIVACY AND BILLING NOTICE */}
-
-          <div className="mt-4 text-xs leading-6 text-neutral-500">
-            Your camera video is streamed to TryItOn's media network
-            for real-time AI processing. Camera preview does not start
-            a paid session. Starting AI try-on starts a billable
-            session, currently capped at 10 seconds.
-          </div>
+          <p className="mt-4 text-xs leading-6 text-neutral-500">
+            Camera preview is free. Starting AI try-on launches the
+            billable session. Your current backend caps it at 10 seconds.
+          </p>
 
         </section>
 
-        {/* EXISTING IMAGE VALIDATION */}
+        {/* IMAGE VALIDATION */}
 
         <section className="mt-16">
 
@@ -627,7 +662,7 @@ export default function Home() {
 
           <p className="text-neutral-400 mt-2">
             Validate a person photo and a garment photo.
-            This section checks images but does not start AI inference.
+            This section does not run AI inference.
           </p>
 
           <form
@@ -755,16 +790,12 @@ export default function Home() {
 
             </div>
 
-            {/* VALIDATE BUTTON */}
-
             <button
               type="submit"
               disabled={loading}
               className="md:col-span-2 bg-neutral-800 hover:bg-neutral-700 disabled:opacity-50 rounded-xl p-4 font-semibold transition"
             >
-              {loading
-                ? "Validating..."
-                : "Validate images"}
+              {loading ? "Validating..." : "Validate images"}
             </button>
 
           </form>
